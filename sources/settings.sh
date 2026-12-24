@@ -17,42 +17,63 @@ DEFAULT_ARCHITECTURE="auto"
 
 # Load settings from config file
 load_settings() {
-    [ ! -f "$SETTINGS_FILE" ] && return
-    
-    while IFS='=' read -r key value; do
-        [ -z "$key" ] && continue
-        [[ "$key" == \#* ]] && continue
-        
-        case "$key" in
-            APPLICATIONS_DIR) APPLICATIONS_DIR="$value" ;;
-            DOWNLOADS_DIR) DOWNLOADS_DIR="$value" ;;
-            ICONS_DIR) ICONS_DIR="$value" ;;
-            DEFAULT_CATEGORY) DEFAULT_MAIN_CATEGORY="$value" ;;
-            ARCHITECTURE) ARCHITECTURE="$value" ;;
-        esac
-    done < "$SETTINGS_FILE"
-    
-    # Also load subcategory mappings
+    # تأكد أن SCRIPT_DIR معرف
+    if [ -z "$SCRIPT_DIR" ]; then
+        SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    fi
+
+    # ابدأ بالقيم الافتراضية المحسوبة من مكان السكريبت الحالي
+    APPLICATIONS_DIR="${APPLICATIONS_DIR:-$DEFAULT_APPS_DIR}"
+    DOWNLOADS_DIR="$SCRIPT_DIR/Download"
+    ICONS_DIR="$SCRIPT_DIR/icons"
+    DEFAULT_MAIN_CATEGORY="${DEFAULT_MAIN_CATEGORY:-$DEFAULT_MAIN_CATEGORY}"
+    ARCHITECTURE="${ARCHITECTURE:-auto}"
     NORMALIZE_MAP=()
+
+    [ ! -f "$SETTINGS_FILE" ] && return
+
     while IFS='=' read -r key value; do
         [ -z "$key" ] && continue
         [[ "$key" == \#* ]] && continue
-        
-        # Keys like GRAPHICS=gimp,krita,inkscape become normalize entries
+
         case "$key" in
-            APPLICATIONS_DIR|DOWNLOADS_DIR|ICONS_DIR|DEFAULT_CATEGORY|ARCHITECTURE) ;;
-            *) NORMALIZE_MAP+=("$key=$value") ;;
+            APPLICATIONS_DIR)
+                # اقبل المسار فقط إذا كان موجودًا أو كان المسار الافتراضي /Applications
+                if [ "$value" = "$DEFAULT_APPS_DIR" ] || [ -d "$value" ]; then
+                    APPLICATIONS_DIR="$value"
+                else
+                    msg "  ⚠ Ignoring old APPLICATIONS_DIR: $value" "$YELLOW"
+                    APPLICATIONS_DIR="$DEFAULT_APPS_DIR"
+                fi
+                ;;
+            DOWNLOADS_DIR)
+                # دائماً استخدم المجلد الموجود داخل مجلد السكريبت الحالي
+                DOWNLOADS_DIR="$SCRIPT_DIR/Download"
+                ;;
+            ICONS_DIR)
+                # دائماً استخدم المجلد الموجود داخل مجلد السكريبت الحالي
+                ICONS_DIR="$SCRIPT_DIR/icons"
+                ;;
+            DEFAULT_CATEGORY)
+                DEFAULT_MAIN_CATEGORY="$value"
+                ;;
+            ARCHITECTURE)
+                ARCHITECTURE="$value"
+                ;;
+            *)
+                NORMALIZE_MAP+=("$key=$value")
+                ;;
         esac
     done < "$SETTINGS_FILE"
-    
-    # Set default if not set
+
     [ -z "$ARCHITECTURE" ] && ARCHITECTURE="auto"
+    mkdir -p "$DOWNLOADS_DIR" "$ICONS_DIR"
 }
 
 # Save settings to config file
 save_settings() {
     mkdir -p "$DATA_DIR"
-    
+
     cat > "$SETTINGS_FILE" <<EOF
 # Applications Manager Settings
 APPLICATIONS_DIR=$APPLICATIONS_DIR
@@ -61,8 +82,7 @@ ICONS_DIR=$ICONS_DIR
 DEFAULT_CATEGORY=$DEFAULT_MAIN_CATEGORY
 ARCHITECTURE=$ARCHITECTURE
 EOF
-    
-    # Save subcategory mappings
+
     for entry in "${NORMALIZE_MAP[@]}"; do
         echo "$entry" >> "$SETTINGS_FILE"
     done
@@ -72,7 +92,7 @@ EOF
 get_subcategories() {
     local main_cat="$1"
     local cat_key=$(echo "$main_cat" | tr '[:lower:] ' '[:upper:]_' | sed 's/&//g')
-    
+
     for entry in "${NORMALIZE_MAP[@]}"; do
         local key="${entry%%=*}"
         local val="${entry#*=}"
@@ -81,7 +101,7 @@ get_subcategories() {
             return
         fi
     done
-    
+
     # Return default based on category
     case "$main_cat" in
         "Graphics") echo "graphics,drawing,paint,image" ;;
@@ -101,7 +121,7 @@ set_subcategories() {
     local main_cat="$1"
     local subs="$2"
     local cat_key=$(echo "$main_cat" | tr '[:lower:] ' '[:upper:]_' | sed 's/&//g')
-    
+
     local new_map=()
     local found=0
     for entry in "${NORMALIZE_MAP[@]}"; do
@@ -115,7 +135,7 @@ set_subcategories() {
     done
     [ $found -eq 0 ] && new_map+=("$cat_key=$subs")
     NORMALIZE_MAP=("${new_map[@]}")
-    
+
     save_settings
 }
 
@@ -169,11 +189,11 @@ is_architecture_match() {
     local filename="$1"
     local lower=$(echo "$filename" | tr '[:upper:]' '[:lower:]')
     local target_arch=$(get_target_architecture)
-    
+
     if [ "$ARCHITECTURE" = "auto" ]; then
         return 0
     fi
-    
+
     case "$target_arch" in
         x86_64)
             if [[ "$lower" =~ (x86_64|amd64) ]]; then
@@ -203,7 +223,7 @@ is_architecture_match() {
 get_architecture_score() {
     local filename="$1"
     local lower=$(echo "$filename" | tr '[:upper:]' '[:lower:]')
-    
+
     if [ "$ARCHITECTURE" = "auto" ]; then
         if [[ "$lower" =~ (arm64|aarch64|armv7|armhf|raspberry|rpi) ]]; then
             echo "-5000"
@@ -216,7 +236,7 @@ get_architecture_score() {
         echo "0"
         return
     fi
-    
+
     if is_architecture_match "$filename"; then
         echo "500"
     else
@@ -251,9 +271,9 @@ menu_settings() {
         printf "Choose (1-4, or press Enter): "
         IFS= read -r choice
         choice=$(echo "$choice" | tr -d '\r' | xargs)
-        
+
         [ -z "$choice" ] && return
-        
+
         case "$choice" in
             1) settings_directories ;;
             2) settings_categories ;;
@@ -283,22 +303,22 @@ settings_directories() {
         printf "Select (1-3, 0=Back): "
         IFS= read -r choice
         choice=$(echo "$choice" | tr -d '\r' | xargs)
-        
+
         [ -z "$choice" ] && return
         [ "$choice" = "0" ] && return
-        
+
         case "$choice" in
-            1) 
+            1)
                 printf "New Applications path: "
                 IFS= read -r new_path
                 [ -n "$new_path" ] && { APPLICATIONS_DIR="$new_path"; save_settings; msg "  ✓ Saved" "$GREEN"; sleep 1; }
                 ;;
-            2) 
+            2)
                 printf "New Downloads path: "
                 IFS= read -r new_path
                 [ -n "$new_path" ] && { DOWNLOADS_DIR="$new_path"; save_settings; msg "  ✓ Saved" "$GREEN"; sleep 1; }
                 ;;
-            3) 
+            3)
                 printf "New Icons path: "
                 IFS= read -r new_path
                 [ -n "$new_path" ] && { ICONS_DIR="$new_path"; save_settings; msg "  ✓ Saved" "$GREEN"; sleep 1; }
@@ -319,12 +339,12 @@ settings_categories() {
         echo ""
         msg "  Type 'd' to toggle default" "$YELLOW"
         echo ""
-        
+
         local cats=()
         while IFS= read -r cat; do
             [ -n "$cat" ] && cats+=("$cat")
         done < <(get_main_categories)
-        
+
         for i in "${!cats[@]}"; do
             local default_mark=""
             [ "${cats[$i]}" = "$DEFAULT_MAIN_CATEGORY" ] && default_mark=" ${GREEN}[Default]${NC}"
@@ -333,17 +353,17 @@ settings_categories() {
             echo -e "  $((i+1)). ${cats[$i]}$default_mark"
             echo "     ↳ $subs"
         done
-        
+
         echo ""
         echo "  0. Back"
         line
         printf "Select category to edit (1-${#cats[@]}, d=toggle default, 0=Back): "
         IFS= read -r choice
         choice=$(echo "$choice" | tr -d '\r' | xargs)
-        
+
         [ -z "$choice" ] && return
         [ "$choice" = "0" ] && return
-        
+
         if [ "$choice" = "d" ]; then
             # Toggle default category
             printf "Set category number as default: "
@@ -356,7 +376,7 @@ settings_categories() {
             fi
             continue
         fi
-        
+
         if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le ${#cats[@]} ]; then
             edit_subcategories "${cats[$((choice-1))]}"
         fi
@@ -367,25 +387,25 @@ settings_categories() {
 edit_subcategories() {
     local main_cat="$1"
     local subs=$(get_subcategories "$main_cat")
-    
+
     # Convert comma-separated to array
     IFS=',' read -ra sub_arr <<< "$subs"
-    
+
     while true; do
         clear
         local default_mark=""
         [ "$main_cat" = "$DEFAULT_MAIN_CATEGORY" ] && default_mark=" ${GREEN}[Default]${NC}"
-        
+
         echo -e "===== $main_cat$default_mark ====="
         line
         echo ""
         msg "  Numbers toggle on/off, 0=Done" "$YELLOW"
         echo ""
-        
+
         for i in "${!sub_arr[@]}"; do
             echo "  $((i+1)). ${sub_arr[$i]} [✓]"
         done
-        
+
         local next_num=$((${#sub_arr[@]} + 1))
         echo "  $next_num. + Add new"
         echo "  0. Done"
@@ -394,9 +414,9 @@ edit_subcategories() {
         printf "Select: "
         IFS= read -r choice
         choice=$(echo "$choice" | tr -d '\r' | xargs)
-        
+
         [ "$choice" = "0" ] && break
-        
+
         if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le ${#sub_arr[@]} ]; then
             # Remove this subcategory
             local new_subs=()
@@ -411,7 +431,7 @@ edit_subcategories() {
             [ -n "$new_sub" ] && sub_arr+=("$new_sub")
         fi
     done
-    
+
     # Save
     local new_subs=$(IFS=','; echo "${sub_arr[*]}")
     set_subcategories "$main_cat" "$new_subs"
@@ -428,28 +448,28 @@ settings_default_category() {
     echo ""
     msg "  Current: $DEFAULT_MAIN_CATEGORY" "$BLUE"
     echo ""
-    
+
     local cats=()
     while IFS= read -r cat; do
         [ -n "$cat" ] && cats+=("$cat")
     done < <(get_main_categories)
-    
+
     for i in "${!cats[@]}"; do
         local mark=""
         [ "${cats[$i]}" = "$DEFAULT_MAIN_CATEGORY" ] && mark=" ${GREEN}[current]${NC}"
         echo "  $((i+1)). ${cats[$i]}$mark"
     done
-    
+
     echo ""
     echo "  0. Back"
     line
     printf "Select new default (1-${#cats[@]}, 0=Back): "
     IFS= read -r choice
     choice=$(echo "$choice" | tr -d '\r' | xargs)
-    
+
     [ -z "$choice" ] && return
     [ "$choice" = "0" ] && return
-    
+
     if [ "$choice" -ge 1 ] 2>/dev/null && [ "$choice" -le ${#cats[@]} ]; then
         DEFAULT_MAIN_CATEGORY="${cats[$((choice-1))]}"
         save_settings
@@ -464,7 +484,7 @@ settings_default_category() {
 
 settings_architecture() {
     local system_arch=$(get_system_arch)
-    
+
     while true; do
         clear
         msg "===== DOWNLOAD FILE ARCHITECTURE =====" "$CYAN"
@@ -487,9 +507,9 @@ settings_architecture() {
         printf "Select architecture (0-4, or Enter to exit): "
         IFS= read -r choice
         choice=$(echo "$choice" | tr -d '\r' | xargs)
-        
+
         [ -z "$choice" ] && return
-        
+
         case "$choice" in
             0)
                 ARCHITECTURE="auto"
