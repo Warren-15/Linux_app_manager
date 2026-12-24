@@ -106,18 +106,18 @@ install_apt() {
 
 install_single() {
     local file="$1"
+    local forced_version="$2"
+    local forced_name="$3"
+
     local bn="$(basename "$file")"
     local app="$(app_name_from_file "$bn")"
-    local version=$(extract_version "$bn")
-
+    local version=""
 
     # ============================================================
     # APT source
     # ============================================================
     if [[ "$file" == apt:* ]]; then
         local package="${file#apt:}"
-        local app_name=$(echo "$package" | sed 's/^[^ ]* //' | sed 's/-/_/g')
-        # Use the full name if present, otherwise use the package name
         local display_name=$(echo "$package" | sed 's/^\([^:]*\):.*/\1/')
         install_apt "$package" "$display_name"
         return $?
@@ -126,10 +126,63 @@ install_single() {
     # Clean app name
     app=$(echo "$app" | sed 's/\.Tar//' | sed 's/\.tar//' | sed 's/Linux//' | sed 's/X64//' | sed 's/x86_64//' | sed 's/  / /g' | sed 's/ $//')
 
+    # Use clean name from list if provided
+    if [ -n "$forced_name" ]; then
+        app="$forced_name"
+    fi
+
+    # ============================================================
+    # FIRST-CHANCE VERSION RESOLUTION (priority order)
+    # ============================================================
+    # 1) forced_version from update/list
+    if [ -n "$forced_version" ] && [ "$forced_version" != "?" ] && [ "$forced_version" != "Unknown" ] && [ "$forced_version" != "latest" ]; then
+        version="$forced_version"
+    fi
+
+    # 2) From filename (basename)
+    if [ -z "$version" ]; then
+        version=$(extract_version "$bn")
+    fi
+
+    # 3) From app name itself
+    if [ -z "$version" ]; then
+        version=$(extract_version_from_name "$app")
+    fi
+
+    # 4) From program list (PROG_VERSIONS) if matched
+    if [ -z "$version" ]; then
+        load_program_list >/dev/null 2>&1
+        version=$(lookup_version "$app")
+    fi
+
+    # 5) From parent folder name (may contain version after download)
+    if [ -z "$version" ]; then
+        local dir_name=$(basename "$(dirname "$file")")
+        version=$(extract_version_from_name "$dir_name")
+    fi
+
+    # 6) From archive content (zip/tar) — last chance
+    if [ -z "$version" ] && [[ "$bn" =~ \.(zip|7z|tar\.gz|tgz|tar\.xz|tar\.bz2|rar)$ ]]; then
+        local first_entry=""
+        if command -v unzip &>/dev/null && [[ "$bn" =~ \.zip$ ]]; then
+            first_entry=$(unzip -Z1 "$file" 2>/dev/null | head -1)
+        elif command -v tar &>/dev/null && [[ "$bn" =~ \.(tar\.gz|tgz|tar\.xz|tar\.bz2)$ ]]; then
+            first_entry=$(tar -tf "$file" 2>/dev/null | head -1)
+        fi
+        if [ -n "$first_entry" ]; then
+            version=$(echo "$first_entry" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -V | tail -1)
+        fi
+    fi
+
+    [ -z "$version" ] && version="Unknown"
+
+    # ============================================================
+    # Build target/display
+    # ============================================================
     local safe="$(sanitize "$app")"
     local target="$APPLICATIONS_DIR/$safe"
     local display_name="$app"
-    [ -n "$version" ] && display_name="$app $version"
+    [ -n "$version" ] && [ "$version" != "Unknown" ] && display_name="$app $version"
 
     echo "[$((${INSTALL_COUNT:-0}+1))] Installing: $display_name"
 
@@ -234,11 +287,11 @@ install_single() {
         fi
 
         # ============================================================
-        # SMART FLATTENING - Use unified function from utils.sh
+        # SMART FLATTENING
         # ============================================================
         smart_flatten "$tmpdir" "$target"
 
-        # Fallback: if smart_flatten left target empty, copy everything
+        # Fallback
         if [ -z "$(ls -A "$target" 2>/dev/null)" ]; then
             msg "  ⚠ Smart flatten produced empty folder, using fallback" "$YELLOW"
             shopt -s dotglob
@@ -348,9 +401,8 @@ install_single() {
     fi
     [ -n "$comment" ] && msg "  Description: $comment" "$BLUE"
 
-    # Store version in .desktop
-    local stored_version=$(extract_version "$bn")
-    [ -z "$stored_version" ] && stored_version=$(extract_version_from_name "$display_name")
+    # Store version in .desktop (same resolved value)
+    local stored_version="$version"
     [ -z "$stored_version" ] && stored_version="Unknown"
 
     create_desktop_full "$display_name" "$exe" "$icon" "$cat" "$target" "$comment" "$stored_version"
