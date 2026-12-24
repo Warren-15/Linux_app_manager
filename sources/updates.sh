@@ -558,7 +558,7 @@ construct_download_url() {
     local format="$4"
     local version="$5"
     local download_hint="$6"
-    
+
      # ============================================================
     # APT source
     # ============================================================
@@ -612,23 +612,36 @@ construct_download_url() {
             fi
         fi
 
-        # Blender
-        if [[ "$app_name" == *"Blender"* ]]; then
-            local version_folder=$(echo "$page" | grep -oE 'href="Blender[0-9]+\.[0-9]+/"' | sed 's/href="//;s/"//;s/\///' | sort -V | tail -1)
-            if [ -n "$version_folder" ]; then
-                local version_page=$(curl -sL --max-time 20 "${base_url}${version_folder}/" 2>/dev/null)
-                local appimage_file=$(echo "$version_page" | grep -oE 'href="[^"]*linux-x64[^"]*\.AppImage"' | sed 's/href="//;s/"//' | head -1)
-                if [ -n "$appimage_file" ]; then
-                    echo "${base_url}${version_folder}/${appimage_file}"
-                    return
+                # Blender
+                if [[ "$app_name" == *"Blender"* ]]; then
+                    local version_folder=$(echo "$page" \
+                        | grep -oE 'href="Blender[0-9]+\.[0-9]+/"' \
+                        | sed 's/href="//;s/"//;s/\///' \
+                        | sort -V | tail -1)
+
+                    if [ -n "$version_folder" ]; then
+                        local version_page=$(curl -sL --max-time 20 "${base_url}${version_folder}/" 2>/dev/null)
+
+                        # أحدث ملف Linux x64 (يفضّل tar.xz حسب format)
+                        local file_name
+                        if [ "$format" = "tar.xz" ]; then
+                            file_name=$(echo "$version_page" \
+                                | grep -oE 'blender-[0-9]+\.[0-9]+\.[0-9]+-linux-x64\.tar\.xz' \
+                                | sort -V | tail -1)
+                        else
+                            file_name=$(echo "$version_page" \
+                                | grep -oE 'href="[^"]*linux-x64[^"]*\.(AppImage|tar\.xz)"' \
+                                | sed 's/href="//;s/"//' \
+                                | grep -viE 'arm|aarch' \
+                                | sort -V | tail -1)
+                        fi
+
+                        if [ -n "$file_name" ]; then
+                            echo "${base_url}${version_folder}/${file_name}"
+                            return 0
+                        fi
+                    fi
                 fi
-                local tar_file=$(echo "$version_page" | grep -oE 'href="[^"]*\.tar\.xz"' | sed 's/href="//;s/"//' | head -1)
-                if [ -n "$tar_file" ]; then
-                    echo "${base_url}${version_folder}/${tar_file}"
-                    return
-                fi
-            fi
-        fi
 
         # GIMP
         if [[ "$app_name" == *"GIMP"* ]] || [[ "$app_name" == *"gimp"* ]]; then
@@ -1296,7 +1309,6 @@ download_and_install_updates() {
         # Find the program list entry to get category and description
         local cat=""
         local desc=""
-        local prog_name_for_lookup="$name"
         local name_clean=$(echo "$name" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]//g')
         for j in "${!PROG_NAMES[@]}"; do
             local prog_clean=$(echo "${PROG_NAMES[$j]}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]//g')
@@ -1313,7 +1325,7 @@ download_and_install_updates() {
         available_urls+=("$url")
         available_sources+=("$source")
         available_cats+=("$cat")
-        available_status+=("installed")   # all are installed (that's why we update)
+        available_status+=("installed")
         available_formats+=("$format")
         available_descriptions+=("$desc")
         available_hints+=("$hint")
@@ -1335,6 +1347,7 @@ download_and_install_updates() {
     local downloaded_formats=()
     local downloaded_old_desktops=()
     local downloaded_old_paths=()
+    local downloaded_versions=()          # ← جديد: حفظ الإصدار لكل ملف
     local failed_downloads=()
     local cancelled_all=0
     local count=0
@@ -1356,20 +1369,19 @@ download_and_install_updates() {
 
         echo ""
         msg "[$count/${#available[@]}] Processing $name..." "$BLUE"
-	
-	        # ----- APT -----
+
+        # ----- APT -----
         if [[ "$source" == "apt" ]]; then
             msg "  APT package: $url" "$BLUE"
             if dpkg -l "$url" 2>/dev/null | grep -q "^ii"; then
                 msg "  ✓ Already installed via apt" "$GREEN"
-                install_success=$((install_success + 1))
             else
                 msg "  ⚠ Not installed via apt - skipping" "$YELLOW"
                 failed_downloads+=("$name (apt)")
             fi
             continue
         fi
-	
+
         # ----- Flatpak -----
         if [[ "$source" == "flatpak" ]]; then
             if ! command -v flatpak &>/dev/null; then
@@ -1390,9 +1402,68 @@ download_and_install_updates() {
 
         # ----- Folder -----
         if [[ "$source" == "folder" ]]; then
-            msg "  ⚠ Folder-based app - opening download page" "$YELLOW"
-            command -v xdg-open &>/dev/null && xdg-open "$url" 2>/dev/null &
-            failed_downloads+=("$name (manual)")
+            msg "  Resolving latest file from folder..." "$BLUE"
+            local folder_dl_url
+            folder_dl_url=$(construct_download_url "folder" "$url" "$name" "$format" "$latest" "$hint")
+
+            if [ -z "$folder_dl_url" ]; then
+                msg "  ⚠ Could not resolve file - opening download page" "$YELLOW"
+                command -v xdg-open &>/dev/null && xdg-open "$url" 2>/dev/null &
+                failed_downloads+=("$name (manual)")
+                continue
+            fi
+
+            local filename=$(basename "$folder_dl_url" | sed 's/\?.*//')
+
+            # ── 💡 حقن رقم الإصدار في اسم الملف قبل التحميل ──
+            if [ -n "$latest" ] && [ "$latest" != "?" ] && [ "$latest" != "Unknown" ] && [ "$latest" != "latest" ]; then
+                if ! echo "$filename" | grep -qE '[0-9]+\.[0-9]+'; then
+                    local ext=$(echo "$filename" | grep -oE '\.(tar\.gz|tar\.xz|tar\.bz2|tgz|AppImage|appimage|zip|7z|rar)$')
+                    local base="${filename%"$ext"}"
+                    filename="${base}-${latest}${ext}"
+                fi
+            fi
+
+            local dest="$DOWNLOADS_DIR/$filename"
+
+            if [ -f "$dest" ]; then
+                msg "  ⚠ File already exists: $filename" "$YELLOW"
+                echo "  1. Overwrite and download again"
+                echo "  2. Skip this file"
+                printf "  Choose (1-2): "
+                IFS= read -r overwrite_choice
+                overwrite_choice=$(echo "$overwrite_choice" | tr -d '\r' | xargs)
+                if [ "$overwrite_choice" != "1" ]; then
+                    msg "  ⤏ Skipped (file exists)" "$YELLOW"
+                    failed_downloads+=("$name (file exists)")
+                    echo ""
+                    continue
+                fi
+                rm -f "$dest"
+            fi
+
+            download_file "$folder_dl_url" "$dest" "$name"
+            local dl_result=$?
+
+            if [ $dl_result -eq 3 ]; then
+                cancelled_all=1
+                msg "  ✗ Cancelled by user" "$RED"
+            elif [ $dl_result -eq 0 ]; then
+                msg "  ✓ Downloaded successfully" "$GREEN"
+                downloaded_files+=("$dest")
+                downloaded_names+=("$name")
+                downloaded_formats+=("$format")
+                downloaded_old_desktops+=("$old_df")
+                downloaded_old_paths+=("$old_path")
+                downloaded_versions+=("$latest")
+            elif [ $dl_result -eq 2 ]; then
+                msg "  ⤏ Skipped by user" "$YELLOW"
+                failed_downloads+=("$name (skipped)")
+            else
+                msg "  ✗ Download failed" "$RED"
+                failed_downloads+=("$name (failed)")
+            fi
+            echo ""
             continue
         fi
 
@@ -1410,6 +1481,16 @@ download_and_install_updates() {
         fi
 
         local filename=$(basename "$download_url" | sed 's/\?.*//')
+
+        # ── 💡 حقن رقم الإصدار في اسم الملف قبل التحميل ──
+        if [ -n "$latest" ] && [ "$latest" != "?" ] && [ "$latest" != "Unknown" ] && [ "$latest" != "latest" ]; then
+            if ! echo "$filename" | grep -qE '[0-9]+\.[0-9]+'; then
+                local ext=$(echo "$filename" | grep -oE '\.(tar\.gz|tar\.xz|tar\.bz2|tgz|AppImage|appimage|zip|7z|rar)$')
+                local base="${filename%"$ext"}"
+                filename="${base}-${latest}${ext}"
+            fi
+        fi
+
         local dest="$DOWNLOADS_DIR/$filename"
 
         if [ -f "$dest" ]; then
@@ -1441,6 +1522,7 @@ download_and_install_updates() {
             downloaded_formats+=("$format")
             downloaded_old_desktops+=("$old_df")
             downloaded_old_paths+=("$old_path")
+            downloaded_versions+=("$latest")
         elif [ $dl_result -eq 2 ]; then
             msg "  ⤏ Skipped by user" "$YELLOW"
             failed_downloads+=("$name (skipped)")
@@ -1468,6 +1550,7 @@ download_and_install_updates() {
             local name="${downloaded_names[$i]}"
             local old_df="${downloaded_old_desktops[$i]}"
             local old_path="${downloaded_old_paths[$i]}"
+            local latest="${downloaded_versions[$i]}"
 
             echo "[$((i+1))/${#downloaded_files[@]}] Installing $name..."
 
@@ -1477,10 +1560,22 @@ download_and_install_updates() {
                 [ -n "$old_path" ] && [ -d "$old_path" ] && rm -rf "$old_path"
             fi
 
+            # ── 💡 شبكة أمان: تأكيد وجود رقم الإصدار في اسم الملف قبل التثبيت ──
+            if [ -n "$latest" ] && [ "$latest" != "?" ] && [ "$latest" != "Unknown" ] && [ "$latest" != "latest" ]; then
+                if ! basename "$file" | grep -qE '[0-9]+\.[0-9]+'; then
+                    local ext=$(echo "$file" | grep -oE '\.(tar\.gz|tar\.xz|tar\.bz2|tgz|AppImage|appimage|zip|7z|rar)$')
+                    local newfile="${file%"$ext"}-${latest}${ext}"
+                    if mv "$file" "$newfile"; then
+                        msg "  🏷️  Renamed to include version: $(basename "$newfile")" "$CYAN"
+                        file="$newfile"
+                    fi
+                fi
+            fi
+
             # Call the REAL install_single from install.sh
             if declare -f install_single >/dev/null 2>&1; then
                 INSTALL_COUNT=$((i+1))
-                install_single "$file"
+                install_single "$file" "$latest" "$name"
                 local result=$?
                 if [ $result -eq 0 ]; then
                     msg "  ✓ Updated successfully" "$GREEN"
@@ -2082,7 +2177,7 @@ download_new_apps() {
         local source="${available_sources[$idx]}"
         local format="${available_formats[$idx]}"
         local hint="${available_hints[$idx]}"
-	
+
 	echo ""
         msg "[$count/${#global_selected[@]}] Processing $name..." "$BLUE"
 
@@ -2103,7 +2198,7 @@ download_new_apps() {
             fi
             continue
         fi
-	
+
         echo ""
         msg "[$count/${#global_selected[@]}] Processing $name..." "$BLUE"
 
