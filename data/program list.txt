@@ -6,8 +6,8 @@
 # ==============================================================================
 # ACCESSORIES
 # ==============================================================================
-Flameshot	Accessories	Screenshot and annotation	AppImage	github	flameshot-org/flameshot
-CopyQ	Accessories	Advanced clipboard manager	AppImage	github	hluk/CopyQ
+Flameshot	Accessories	Screenshot and annotation	flatpak	flatpak	org.flameshot.Flameshot
+CopyQ	Accessories	Advanced clipboard manager	flatpak	flatpak	com.github.hluk.copyq
 Ksnip	Accessories	Screenshot annotation	AppImage	github	ksnip/ksnip
 KeePassXC	Accessories	Password manager	AppImage	github	keepassxreboot/keepassxc
 Cryptomator	Accessories	Encrypted cloud storage	AppImage	github	cryptomator/cryptomator
@@ -45,6 +45,7 @@ shadPS4	Games	PlayStation 4 emulator	zip	github	shadps4-emu/shadPS4
 Azahar	Games	Nintendo 3DS emulator	AppImage	github	azahar-emu/azahar
 Flycast	Games	Dreamcast/Naomi emulator	AppImage	github	flyinghead/flycast
 RPCS3	Games	PlayStation 3 emulator	flatpak	flatpak	net.rpcs3.RPCS3
+Ryujinx	Games	Nintendo Switch emulator	flatpak	flatpak	io.github.ryubing.Ryujinx
 
 # ==============================================================================
 # GRAPHICS
@@ -53,7 +54,7 @@ ArtCraft Launcher	Graphics	ArtCraft apps launcher	AppImage	github	storytold/craf
 Inkscape	Graphics	Vector graphics	flatpak	flatpak	org.inkscape.Inkscape
 GIMP	Graphics	Raster image editor	tar.bz2	folder	https://download.gimp.org/mirror/pub/gimp/v2.10/
 Krita	Graphics	Digital painting	flatpak	flatpak	org.kde.krita
-Blender	Graphics	3D creation suite	AppImage	folder	https://download.blender.org/release/
+Blender	Graphics	3D creation suite	tar.xz	folder	https://download.blender.org/release/
 SynfigStudio	Graphics	2D vector animation	AppImage	github	synfig/synfig
 Friction	Graphics	2D vector animation	AppImage	github	friction2d/friction
 MyPaint	Graphics	Infinite canvas painting	AppImage	github	mypaint/mypaint
@@ -105,6 +106,7 @@ LosslessCut	Sound & Video	Lossless video/audio cutting	AppImage	github	mifi/loss
 Flowblade	Sound & Video	Professional nonlinear video editor	flatpak	flatpak	io.github.jliljebl.Flowblade
 HandBrake	Sound & Video	Video transcoder	AppImage	github	HandBrake/HandBrake
 Olive	Sound & Video	Experimental modern video editor	flatpak	flatpak	org.olivevideoeditor.Olive
+MkvToolnix	Sound & Video	Matroska container tools (mkvmerge, mkvpropedit)	flatpak	flatpak	org.bunkus.mkvtoolnix-gui
 SubtitleEdit	Sound & Video	Subtitle editor	AppImage	github	SubtitleEdit/subtitleedit
 XnConvert	Sound & Video	Batch image converter and resizer	flatpak	flatpak	com.xnview.XnConvert
 tinyMediaManager	Sound & Video	Movie/TV library manager	tar.xz	folder	https://archive.tinymediamanager.org/v5.2.4/
